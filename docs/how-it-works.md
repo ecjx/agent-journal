@@ -2,6 +2,8 @@
 
 The details behind the [README](../README.md).
 
+An append-only journal of a repository's work with agents, kept inside the repository as SQLite files. It complements git: an entry holds what was asked, decided, tried and why, and points to commits by SHA. It holds no diffs or file lists, and no history of its own: nothing written ever changes.
+
 ## The tools
 
 Three tools, built from one library for macOS, Linux and Windows:
@@ -135,3 +137,7 @@ Deployment builds and copies the binaries, adds ignore and attribute rules, veri
 - Linux and Windows binaries are x86_64 only.
 - Git treats parts as binary during merges (`-merge`). Keep machine names distinct and avoid running Git operations concurrently with a journal write.
 - `read` and `search` see the working tree's parts: another branch's entries appear once merged.
+
+## License
+
+BSD 3-Clause; see [LICENSE](../LICENSE). The binaries also contain SQLite (public domain) and Rust crates under MIT, Apache-2.0 and similar permissive licenses.
