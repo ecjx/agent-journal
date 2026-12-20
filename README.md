@@ -11,9 +11,9 @@ Git records what changed. agent-journal records why: what each agent session was
 - **No merge conflicts:** one SQLite file per session, one folder per machine
 - **Fast search:** words, parts of words, typos, Chinese/Japanese/Korean, topics and commit SHAs, in about 30 ms over 30,000 entries
 - **Readable in git:** `git log -p` shows new entries as text
-- **Nothing to install:** the binaries are committed with the journal
+- **Nothing for teammates to install:** the binaries are committed with the journal
 
-**Runs on** macOS (Apple Silicon and Intel), Linux x86_64 and Windows x86_64.
+**Runs on** macOS (Apple Silicon and Intel), Linux x86_64 and Windows x86_64. Deploying and building need a Mac.
 
 **Works with** Claude Code and Codex (skills and hooks), and any agent or script that can write to stdin.
 
@@ -24,10 +24,12 @@ On a Mac with [Rust](https://rustup.rs), [uv](https://docs.astral.sh/uv/) and th
 ```sh
 git clone https://github.com/ecjx/agent-journal
 cd agent-journal
-./deploy.sh ~/code/my-repo --claude --codex
+./deploy.sh ~/code/my-repo --claude --codex   # flags optional: each agent's skills and hooks
 ```
 
 Then commit what it added to `my-repo`. Each other clone of `my-repo` runs `.journal/bin/<os>/journal setup` once.
+
+`--claude` adds a hook that runs `claude -p "/journal"` when a session ends: it uses model capacity and can take up to 60 s.
 
 ## Usage
 
