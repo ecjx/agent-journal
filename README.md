@@ -30,8 +30,6 @@ bash install.sh ~/code/my-repo --claude --codex   # flags optional: each agent's
 
 Then commit what it added to `my-repo`. Each other clone of `my-repo` runs `.journal/bin/<os>/journal setup` once.
 
-`--claude` adds a hook that runs `claude -p "/journal"` when a session ends: it uses model capacity and can take up to 60 s.
-
 ## Usage
 
 Agents write through their skills: `/journal` in Claude Code, `$journal` in Codex. By hand:
@@ -68,6 +66,7 @@ On Linux use `.journal/bin/linux/`; on Windows, `.journal\bin\windows\*.exe`.
 ├── db/<machine>/*.db            one file per session (committed)
 └── cache/                       search index (ignored)
 .claude/skills/journal*/         Claude Code skills (--claude)
+.claude/settings.json            Claude Code hooks (--claude)
 .agents/skills/journal*/         Codex skills (--codex)
 .codex/hooks.json                Codex hooks (--codex)
 ```

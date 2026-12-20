@@ -4,6 +4,7 @@ use std::fs;
 use std::time::Duration;
 
 use common::{MACHINE, Scratch};
+use serde_json::json;
 
 #[test]
 fn entries_round_trip_through_add_read_and_search() {
@@ -341,7 +342,7 @@ fn import_refuses_a_section_that_changed_where_one_was_imported() {
 }
 
 #[test]
-fn setup_wires_the_machine_the_textconv_and_one_hook() {
+fn setup_wires_the_machine_the_textconv_and_each_hook_once() {
     let scratch = Scratch::new();
     scratch.git(&["config", "--unset", "agent-journal.machine"]);
     let printed = scratch.ok(
@@ -357,14 +358,11 @@ fn setup_wires_the_machine_the_textconv_and_one_hook() {
         "test-box"
     );
     scratch.ok("journal", &["setup", "--claude"], "");
-    let settings = fs::read_to_string(scratch.repo.join(".claude/settings.local.json")).unwrap();
-    assert_eq!(
-        settings.matches("claude -p \\\"/journal\\\"").count(),
-        1,
-        "{settings}"
-    );
-    let ignored = fs::read_to_string(scratch.repo.join(".gitignore")).unwrap();
-    assert_eq!(ignored.matches(".claude/settings.local.json").count(), 1);
+    let settings = fs::read_to_string(scratch.repo.join(".claude/settings.json")).unwrap();
+    assert_eq!(settings.matches("claude-hook").count(), 2, "{settings}");
+    for untouched in [".claude/settings.local.json", ".gitignore"] {
+        assert!(!scratch.repo.join(untouched).exists(), "{untouched}");
+    }
 
     // As a deployment leaves it: the tools under .journal/bin/<os>/ and the attributes.
     common::install_tools(
@@ -604,38 +602,101 @@ fn plain_setup_leaves_agent_files_alone() {
 }
 
 #[test]
-fn claude_setup_preserves_existing_ignore_bytes_and_custom_hooks() {
+fn claude_setup_upgrades_an_earlier_version_and_removes_only_its_end_hook() {
     let scratch = Scratch::new();
+    let skill = scratch.repo.join(".claude/skills/journal/SKILL.md");
+    fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    fs::write(&skill, include_str!("fixtures/journal-skill-67aae1c.md")).unwrap();
     let ignore = scratch.repo.join(".gitignore");
     let original = b"# caf\xe9\nprivate/";
     fs::write(&ignore, original).unwrap();
-    let settings = scratch.repo.join(".claude/settings.local.json");
-    fs::create_dir_all(settings.parent().unwrap()).unwrap();
-    fs::write(&settings, r#"{"hooks":{"SessionEnd":[{"hooks":[{"type":"command","command":"scripts/journal-report"}]}]}}"#).unwrap();
+    // The asynchronous end hook of the first version, then the synchronous one.
+    let earlier = [
+        r#"if [ -z "$CLAUDE_JOURNAL_HOOK" ]; then CLAUDE_JOURNAL_HOOK=1 claude -p "/journal" --model sonnet >> "${TMPDIR:-/tmp}/agent-journal-repo.log" 2>&1; fi; exit 0"#,
+        r#"if [ -z "$CLAUDE_JOURNAL_HOOK" ]; then CLAUDE_JOURNAL_HOOK=1 claude -p "/journal" --model sonnet >/dev/null || { journal_status=$?; echo "Claude /journal failed (exit $journal_status)" >&2; exit "$journal_status"; }; fi"#,
+    ];
+    let hook = |command: &str| json!({"type": "command", "command": command});
+    let local = scratch.repo.join(".claude/settings.local.json");
+    fs::write(
+        &local,
+        json!({
+            "permissions": {"allow": ["Bash(make:*)"]},
+            "hooks": {"SessionEnd": [
+                {"hooks": [hook(earlier[0])]},
+                {"hooks": [hook(earlier[1]), hook("scripts/report")]}
+            ]}
+        })
+        .to_string(),
+    )
+    .unwrap();
     for _ in 0..2 {
-        scratch.ok("journal", &["setup", "--claude"], "");
+        scratch.ok("journal", &["setup", "--claude", "--no-git"], "");
     }
     assert_eq!(
-        fs::read(ignore).unwrap(),
-        [original.as_slice(), b"\n.claude/settings.local.json\n"].concat()
+        fs::read_to_string(&skill).unwrap(),
+        include_str!("../skills/journal/SKILL.md")
     );
-    let text = fs::read_to_string(settings).unwrap();
-    assert!(text.contains("scripts/journal-report"));
-    assert_eq!(text.matches("claude -p").count(), 1);
-    assert!(!text.contains("exit 0"));
-    assert!(
-        scratch
-            .repo
-            .join(".claude/skills/journal/SKILL.md")
-            .is_file()
+    let settings = fs::read_to_string(scratch.repo.join(".claude/settings.json")).unwrap();
+    assert_eq!(settings.matches("claude-hook").count(), 2, "{settings}");
+    let kept: serde_json::Value = serde_json::from_slice(&fs::read(&local).unwrap()).unwrap();
+    assert_eq!(
+        kept,
+        json!({
+            "permissions": {"allow": ["Bash(make:*)"]},
+            "hooks": {"SessionEnd": [{"hooks": [hook("scripts/report")]}]}
+        })
     );
-    assert!(!scratch.repo.join(".codex").exists());
+    assert_eq!(fs::read(ignore).unwrap(), original);
+
+    // With nothing else beside it, the end hook leaves no empty lists behind.
+    fs::write(
+        &local,
+        json!({"hooks": {"SessionEnd": [{"hooks": [hook(earlier[1])]}]}}).to_string(),
+    )
+    .unwrap();
+    scratch.ok("journal", &["setup", "--claude", "--no-git"], "");
+    assert_eq!(fs::read_to_string(&local).unwrap(), "{}\n");
+}
+
+struct Agent {
+    flag: &'static str,
+    settings: &'static str,
+    skills: &'static str,
+    untouched: &'static [&'static str],
+    hook: &'static str,
+    name: &'static str,
+    warning_exit: i32,
+}
+
+#[test]
+fn claude_setup_registers_only_its_own_hooks_and_verifies_the_session() {
+    registers_only_its_own_hooks_and_verifies_the_session(&Agent {
+        flag: "--claude",
+        settings: ".claude/settings.json",
+        skills: ".claude/skills",
+        untouched: &[".codex", ".agents", ".claude/settings.local.json"],
+        hook: "claude-hook",
+        name: "claude",
+        warning_exit: 2,
+    });
 }
 
 #[test]
 fn codex_setup_registers_only_its_own_hooks_and_verifies_the_session() {
+    registers_only_its_own_hooks_and_verifies_the_session(&Agent {
+        flag: "--codex",
+        settings: ".codex/hooks.json",
+        skills: ".agents/skills",
+        untouched: &[".claude"],
+        hook: "codex-hook",
+        name: "codex",
+        warning_exit: 0,
+    });
+}
+
+fn registers_only_its_own_hooks_and_verifies_the_session(agent: &Agent) {
     let scratch = Scratch::new();
-    let settings = scratch.repo.join(".codex/hooks.json");
+    let settings = scratch.repo.join(agent.settings);
     fs::create_dir_all(settings.parent().unwrap()).unwrap();
     fs::write(
         &settings,
@@ -643,7 +704,7 @@ fn codex_setup_registers_only_its_own_hooks_and_verifies_the_session() {
     )
     .unwrap();
     for _ in 0..2 {
-        scratch.ok("journal", &["setup", "--codex"], "");
+        scratch.ok("journal", &["setup", agent.flag], "");
     }
     let json: serde_json::Value = serde_json::from_slice(&fs::read(settings).unwrap()).unwrap();
     assert_eq!(json["hooks"]["SessionStart"].as_array().unwrap().len(), 2);
@@ -658,14 +719,16 @@ fn codex_setup_registers_only_its_own_hooks_and_verifies_the_session() {
         end[0]["hooks"][0]["command"]
             .as_str()
             .unwrap()
-            .contains("codex-hook")
+            .contains(agent.hook)
     );
-    assert!(!scratch.repo.join(".claude").exists());
+    for untouched in agent.untouched {
+        assert!(!scratch.repo.join(untouched).exists(), "{untouched}");
+    }
     for skill in ["journal", "journal-read", "journal-search"] {
         assert!(
             scratch
                 .repo
-                .join(".agents/skills")
+                .join(agent.skills)
                 .join(skill)
                 .join("SKILL.md")
                 .is_file()
@@ -673,17 +736,18 @@ fn codex_setup_registers_only_its_own_hooks_and_verifies_the_session() {
     }
     let start = scratch.ok(
         "journal",
-        &["codex-hook"],
+        &[agent.hook],
         r#"{"hook_event_name":"SessionStart","session_id":"thread-9","transcript_path":null}"#,
     );
     let json: serde_json::Value = serde_json::from_str(&start).unwrap();
     let context = json["hookSpecificOutput"]["additionalContext"]
         .as_str()
         .unwrap();
-    assert!(context.contains("thread-9") && context.contains("agent: codex"));
+    assert!(context.contains("thread-9") && context.contains(&format!("agent: {}", agent.name)));
     let event =
         r#"{"hook_event_name":"SessionEnd","session_id":"thread-9","transcript_path":"unused"}"#;
-    let missing = scratch.run("journal", &["codex-hook"], event);
+    let missing = scratch.run("journal", &[agent.hook], event);
+    assert_eq!(missing.status.code(), Some(agent.warning_exit));
     assert!(
         String::from_utf8(missing.stderr)
             .unwrap()
@@ -693,19 +757,72 @@ fn codex_setup_registers_only_its_own_hooks_and_verifies_the_session() {
     scratch.ok(
         "journal",
         &["add"],
-        "agent: codex\nsession: thread-9\nkind: fix\ntitle: One\n\nWork.\n",
+        &format!(
+            "agent: {}\nsession: thread-9\nkind: fix\ntitle: One\n\nWork.\n",
+            agent.name
+        ),
     );
-    let present = scratch.run("journal", &["codex-hook"], event);
+    let present = scratch.run("journal", &[agent.hook], event);
     assert!(present.status.success() && present.stderr.is_empty());
     assert!(!scratch.repo.join(".journal/cache").exists());
     assert!(
         scratch
             .fails(
                 "journal",
-                &["codex-hook"],
+                &[agent.hook],
                 r#"{"hook_event_name":"SessionEnd"}"#
             )
             .contains("session_id")
+    );
+}
+
+#[test]
+fn claude_hooks_run_through_sh_from_a_subdirectory() {
+    // Claude Code runs hooks in sh, and in Git Bash on Windows: there the command picks the .exe.
+    let scratch = Scratch::new();
+    common::install_tools(
+        &scratch
+            .repo
+            .join(".journal/bin")
+            .join(agent_journal::repo::paths::OS_FOLDER),
+    );
+    scratch.ok("journal", &["setup", "--claude", "--no-git"], "");
+    let settings: serde_json::Value =
+        serde_json::from_slice(&fs::read(scratch.repo.join(".claude/settings.json")).unwrap())
+            .unwrap();
+    let run_hook = |event: &str| {
+        let mut command = scratch.command("sh");
+        command
+            .current_dir(scratch.repo.join(".journal"))
+            .arg("-c")
+            .arg(
+                settings["hooks"][event][0]["hooks"][0]["command"]
+                    .as_str()
+                    .unwrap(),
+            );
+        scratch.finish(
+            command,
+            &json!({"hook_event_name": event, "session_id": "s-7"}).to_string(),
+        )
+    };
+    let start = run_hook("SessionStart");
+    assert!(
+        start.status.success(),
+        "{}",
+        String::from_utf8_lossy(&start.stderr)
+    );
+    assert!(String::from_utf8(start.stdout).unwrap().contains("s-7"));
+    assert_eq!(run_hook("SessionEnd").status.code(), Some(2));
+    scratch.ok(
+        "journal",
+        &["add"],
+        "agent: claude\nsession: s-7\nkind: note\ntitle: Test\n\nBody\n",
+    );
+    let end = run_hook("SessionEnd");
+    assert!(
+        end.status.success() && end.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&end.stderr)
     );
 }
 
