@@ -38,7 +38,7 @@ enum Command {
         /// Leave git's textconv unchanged.
         #[arg(long)]
         no_git: bool,
-        /// Enable Claude Code's automatic /journal run at session end.
+        /// Give Claude Code journaling instructions at startup and verify at session end.
         #[arg(long)]
         claude: bool,
         /// Give Codex journaling instructions at startup and verify at session end.
@@ -46,8 +46,32 @@ enum Command {
         codex: bool,
     },
     #[command(hide = true)]
+    ClaudeHook,
+    #[command(hide = true)]
     CodexHook,
 }
+
+/// What a session hook says for one agent.
+struct HookAgent {
+    name: &'static str,
+    label: &'static str,
+    skill: &'static str,
+    warning_exit: i32,
+}
+
+// Claude Code shows a SessionEnd hook's stderr to the user only on exit code 2.
+const CLAUDE: HookAgent = HookAgent {
+    name: "claude",
+    label: "Claude Code",
+    skill: "/journal",
+    warning_exit: 2,
+};
+const CODEX: HookAgent = HookAgent {
+    name: "codex",
+    label: "Codex",
+    skill: "$journal",
+    warning_exit: 0,
+};
 
 pub fn run(args: Vec<OsString>) -> Result<()> {
     let cli = Cli::parse_from(args);
@@ -77,21 +101,24 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
             setup::guidance();
             Ok(())
         }
-        Command::CodexHook => codex_hook(&root),
+        Command::ClaudeHook => session_hook(&root, &CLAUDE),
+        Command::CodexHook => session_hook(&root, &CODEX),
     }
 }
 
-fn codex_hook(root: &Path) -> Result<()> {
-    let event: Value =
-        serde_json::from_reader(std::io::stdin().lock()).context("invalid Codex hook JSON")?;
+fn session_hook(root: &Path, agent: &HookAgent) -> Result<()> {
+    let label = agent.label;
+    let event: Value = serde_json::from_reader(std::io::stdin().lock())
+        .with_context(|| format!("invalid {label} hook JSON"))?;
     let session = event["session_id"]
         .as_str()
         .filter(|id| !id.is_empty() && paths::file_safe(id) == *id)
-        .context("invalid Codex session_id")?;
+        .with_context(|| format!("invalid {label} session_id"))?;
     match event["hook_event_name"].as_str() {
         Some("SessionStart") => {
             let context = format!(
-                "Before finishing work worth recording, use the $journal skill with `agent: codex` and `session: {session}`. Check existing entries first. Skip questions-only work. Never record secrets, personal data or raw transcripts."
+                "Before finishing work worth recording, use the {} skill with `agent: {}` and `session: {session}`. Check existing entries first. Skip questions-only work. Never record secrets, personal data or raw transcripts.",
+                agent.skill, agent.name
             );
             println!(
                 "{}",
@@ -102,13 +129,16 @@ fn codex_hook(root: &Path) -> Result<()> {
         }
         Some("SessionEnd") => {
             let machine = machine::name(root)?;
-            if !store::session_recorded(root, &machine, session, "codex")? {
+            if !store::session_recorded(root, &machine, session, agent.name)? {
                 eprintln!(
-                    "no journal entry for this Codex session on this machine; expected for questions-only sessions"
+                    "no journal entry for this {label} session on this machine; expected for questions-only sessions"
                 );
+                if agent.warning_exit != 0 {
+                    std::process::exit(agent.warning_exit);
+                }
             }
         }
-        _ => bail!("unsupported Codex hook_event_name"),
+        _ => bail!("unsupported {label} hook_event_name"),
     }
     Ok(())
 }

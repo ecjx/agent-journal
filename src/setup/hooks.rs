@@ -1,18 +1,21 @@
 //! Agent hook configuration. Preserve unrelated hooks and settings on repeated setup.
 
-use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Write};
+use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
-use crate::repo::git;
-
-const CLAUDE_SETTINGS: &str = ".claude/settings.local.json";
+const CLAUDE_SETTINGS: &str = ".claude/settings.json";
+const CLAUDE_LOCAL_SETTINGS: &str = ".claude/settings.local.json";
 const CODEX_SETTINGS: &str = ".codex/hooks.json";
 
-const CLAUDE_COMMAND: &str = r#"if [ -z "$CLAUDE_JOURNAL_HOOK" ]; then CLAUDE_JOURNAL_HOOK=1 claude -p "/journal" --model sonnet >/dev/null || { journal_status=$?; echo "Claude /journal failed (exit $journal_status)" >&2; exit "$journal_status"; }; fi"#;
+// Claude Code has no Windows command: it runs hooks in sh, and in Git Bash on Windows.
+const CLAUDE_COMMAND: &str = r#"root=$(git rev-parse --show-toplevel) || exit 1; case "$(uname -s)" in Darwin) tool=macos/journal;; MINGW*|MSYS*|CYGWIN*) tool=windows/journal.exe;; *) tool=linux/journal;; esac; exec "$root/.journal/bin/$tool" claude-hook"#;
+// Earlier releases ran a second Claude at session end; setup removes that hook.
+const EARLIER_CLAUDE_HOOK: &str =
+    r#"if [ -z "$CLAUDE_JOURNAL_HOOK" ]; then CLAUDE_JOURNAL_HOOK=1 claude -p "/journal""#;
 const CODEX_COMMAND: &str = r#"root=$(git rev-parse --show-toplevel) || exit 1; case "$(uname -s)" in Darwin) os=macos;; *) os=linux;; esac; exec "$root/.journal/bin/$os/journal" codex-hook"#;
 const CODEX_WINDOWS: &str = r#"& "$(git rev-parse --show-toplevel)/.journal/bin/windows/journal.exe" codex-hook; exit $LASTEXITCODE"#;
 
@@ -20,10 +23,15 @@ pub fn claude(root: &Path) -> Result<()> {
     let hook = json!({
         "type": "command",
         "command": CLAUDE_COMMAND,
-        "timeout": 60
+        "timeout": 3
     });
-    ignore_settings(root)?;
-    install(root, CLAUDE_SETTINGS, &["SessionEnd"], &hook)
+    install(
+        root,
+        CLAUDE_SETTINGS,
+        &["SessionStart", "SessionEnd"],
+        &hook,
+    )?;
+    remove_earlier_claude_hook(root)
 }
 
 pub fn codex(root: &Path) -> Result<()> {
@@ -39,14 +47,7 @@ pub fn codex(root: &Path) -> Result<()> {
 }
 
 fn install(root: &Path, file: &str, events: &[&str], hook: &Value) -> Result<()> {
-    let path = root.join(file);
-    let mut settings: Value = match fs::read(&path) {
-        Ok(bytes) => {
-            serde_json::from_slice(&bytes).with_context(|| format!("{file} is not JSON"))?
-        }
-        Err(error) if error.kind() == ErrorKind::NotFound => json!({}),
-        Err(error) => return Err(error).with_context(|| format!("cannot read {file}")),
-    };
+    let mut settings = read_settings(root, file)?.unwrap_or_else(|| json!({}));
     let object = settings
         .as_object_mut()
         .with_context(|| format!("{file} is not a JSON object"))?;
@@ -60,58 +61,86 @@ fn install(root: &Path, file: &str, events: &[&str], hook: &Value) -> Result<()>
         let Some(groups) = groups.as_array_mut() else {
             bail!("hooks.{event} in {file} is not a list");
         };
-        let existing = groups.iter_mut()
-            .filter_map(|group| group.get_mut("hooks")?.as_array_mut())
+        let present = groups
+            .iter()
+            .filter_map(|group| group.get("hooks")?.as_array())
             .flatten()
-            .find(|item| {
-                let command = item["command"].as_str().unwrap_or_default();
-                item["command"] == hook["command"] || (file == CLAUDE_SETTINGS
-                    && command.starts_with(r#"if [ -z "$CLAUDE_JOURNAL_HOOK" ]; then CLAUDE_JOURNAL_HOOK=1 claude -p "/journal" --model sonnet >> "#)
-                    && command.ends_with("2>&1; fi; exit 0"))
-            });
-        if let Some(existing) = existing {
-            if existing["command"] == hook["command"] {
-                continue;
-            }
-            *existing = hook.clone();
-        } else {
+            .any(|item| item["command"] == hook["command"]);
+        if !present {
             groups.push(json!({"hooks": [hook]}));
+            changed = true;
         }
-        changed = true;
     }
     if changed {
-        if let Some(folder) = path.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        fs::write(
-            &path,
-            format!("{}\n", serde_json::to_string_pretty(&settings)?),
-        )
-        .with_context(|| format!("cannot write {file}"))?;
+        write_settings(root, file, &settings)?;
     }
     println!("{} hooks configured in {file}", events.join(", "));
     Ok(())
 }
 
-fn ignore_settings(root: &Path) -> Result<()> {
-    if git::is_ignored(root, CLAUDE_SETTINGS)? {
+fn remove_earlier_claude_hook(root: &Path) -> Result<()> {
+    let file = CLAUDE_LOCAL_SETTINGS;
+    let Some(mut settings) = read_settings(root, file)? else {
+        return Ok(());
+    };
+    let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut) else {
+        return Ok(());
+    };
+    let Some(groups) = hooks.get_mut("SessionEnd").and_then(Value::as_array_mut) else {
+        return Ok(());
+    };
+    let mut removed = false;
+    for group in groups.iter_mut() {
+        if let Some(items) = group.get_mut("hooks").and_then(Value::as_array_mut) {
+            let count = items.len();
+            items.retain(|item| {
+                !item["command"]
+                    .as_str()
+                    .is_some_and(|command| command.starts_with(EARLIER_CLAUDE_HOOK))
+            });
+            removed |= items.len() != count;
+        }
+    }
+    if !removed {
         return Ok(());
     }
-    let path = root.join(".gitignore");
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
-        Err(error) => return Err(error).context("cannot read .gitignore"),
-    };
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .context("cannot open .gitignore for append")?;
-    if !bytes.is_empty() && !bytes.ends_with(b"\n") {
-        writeln!(file)?;
+    groups.retain(|group| {
+        group["hooks"]
+            .as_array()
+            .is_none_or(|items| !items.is_empty())
+    });
+    if groups.is_empty() {
+        hooks.shift_remove("SessionEnd");
     }
-    writeln!(file, "{CLAUDE_SETTINGS}")?;
-    println!("{CLAUDE_SETTINGS} added to .gitignore: it holds this machine's hook");
+    if hooks.is_empty()
+        && let Some(object) = settings.as_object_mut()
+    {
+        object.shift_remove("hooks");
+    }
+    write_settings(root, file, &settings)?;
+    println!("the earlier `claude -p \"/journal\"` end hook removed from {file}");
     Ok(())
+}
+
+/// The file's JSON, or `None` when there is no file.
+fn read_settings(root: &Path, file: &str) -> Result<Option<Value>> {
+    match fs::read(root.join(file)) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .with_context(|| format!("{file} is not JSON")),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("cannot read {file}")),
+    }
+}
+
+fn write_settings(root: &Path, file: &str, settings: &Value) -> Result<()> {
+    let path = root.join(file);
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    fs::write(
+        &path,
+        format!("{}\n", serde_json::to_string_pretty(settings)?),
+    )
+    .with_context(|| format!("cannot write {file}"))
 }

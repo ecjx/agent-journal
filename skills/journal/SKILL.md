@@ -24,7 +24,7 @@ Run from the repository root.
 
 ## Steps
 
-1. **Which session.** In Codex, use `agent: codex` and the session id supplied by the journal's `SessionStart` hook. Write before finishing substantive work. The Codex end hook only verifies. In Claude Code, use `agent: claude` and `${CLAUDE_SESSION_ID}`. When Claude Code's end hook supplies `SessionEnd` JSON, use that ended session's `session_id` and consult only the necessary portions of its `transcript_path`. If the session id is unavailable, omit the header and reuse the id printed by `add`.
+1. **Which session.** In Codex, use `agent: codex` and the session id supplied by the journal's `SessionStart` hook. In Claude Code, use `agent: claude` and `${CLAUDE_SESSION_ID}`. Write before finishing substantive work: each agent's end hook only verifies. If the session id is unavailable, omit the header and reuse the id printed by `add`.
 2. **What is in already.** `read --session <session id>`; add only what is missing.
 3. **Nothing to record, nothing written.** A session of questions only, or one whose work is already in, adds no entry.
 4. **This session's work only.** Other sessions may share the checkout: `git status` shows their changes too.

@@ -24,7 +24,7 @@ Each OS has one binary that runs the tool its file is named for. A deployed repo
 | `.journal/db/<machine>/<session>-<8 hex>.db` | yes | one session's entries from one machine (a *part*) |
 | `.journal/.gitignore` | yes | ignores `/cache/` and `*.db-journal`, keeps binaries and parts trackable |
 | `.journal/cache/index.db` | no | the index `read` and `search` use; derived, rebuilt at will |
-| `.claude/skills/journal*/SKILL.md` | when selected | Claude Code skills for writing, reading and searching |
+| `.claude/skills/journal*/SKILL.md`, `.claude/settings.json` | when selected | Claude Code skills and project hooks |
 | `.agents/skills/journal*/SKILL.md`, `.codex/hooks.json` | when selected | Codex skills and project hooks |
 | `.gitattributes` block | yes | binaries are binary; parts are not merged, and diff as text |
 
@@ -35,8 +35,8 @@ By default, `journal setup` configures the machine name (`git config --global ag
 Run the deployed binary from the repository, for example `.journal/bin/macos/journal setup --codex`. The flags can be combined. Omitting a flag leaves that agent's existing setup unchanged.
 
 - `--codex` installs three skills and [Codex project hooks](https://learn.chatgpt.com/docs/hooks). Review and trust the hooks in `/hooks`. At `SessionStart`, Codex receives the session id and instructions to use `$journal` before finishing substantive work. The synchronous `SessionEnd` check looks for that session's Codex entries directly in this machine's parts. It warns on stderr if none exist, which is normal for questions-only sessions. It never reads the transcript, starts another model or writes a placeholder. The hook has a three-second budget.
-- `--claude` installs three skills and a local [Claude Code end hook](https://code.claude.com/docs/en/hooks#sessionend) in `.claude/settings.local.json`. It runs `claude -p "/journal" --model sonnet` with the end event on stdin. This can use paid model capacity and access the ended session's transcript. The hook runs synchronously with a 60-second timeout, propagates failures and guards against recursion. Rerunning setup with this flag upgrades the earlier asynchronous hook.
-- Both integrations install `journal`, `journal-read` and `journal-search`. Setup upgrades the original Claude writer and reports conflicting local skills without overwriting them. Both agents leave commits to the user. Other agents can use the CLI directly.
+- `--claude` does the same for Claude Code: three skills and [project hooks](https://code.claude.com/docs/en/hooks) in `.claude/settings.json`. At `SessionStart`, Claude receives the session id and instructions to use `/journal` before finishing substantive work. The `SessionEnd` check warns when that session has no Claude entries on this machine. It exits with code 2, the only exit code whose message Claude Code shows the user at session end. Claude Code runs both hooks in `sh`, and in Git Bash on Windows. Neither hook starts another model. Rerunning setup removes the `claude -p "/journal"` end hook that earlier versions wrote to `.claude/settings.local.json`.
+- Both integrations install `journal`, `journal-read` and `journal-search`. Setup replaces the skills earlier versions installed and the original Claude writer. It reports edited local skills without overwriting them. Both agents leave commits to the user. Other agents can use the CLI directly.
 
 **Privacy.** Journal text and metadata can become permanent Git history. Summarize decisions in your own words. Leave out credentials, secrets, private or customer information, raw transcripts and logs. Review the source before importing Markdown and use `read --dump PATH` to check entries before committing. The CLI stores submitted text without automatic redaction.
 
