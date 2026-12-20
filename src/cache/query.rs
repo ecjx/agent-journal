@@ -16,7 +16,7 @@ fn phrase(text: &str) -> String {
     format!("\"{}\"", text.replace('"', "\"\""))
 }
 
-/// A word as an index query: its tokens in order, the last one a prefix (`tornado` finds `tornadoes`).
+/// A word as an index query: its tokens in order, the last one a prefix (`webhook` finds `webhooks`).
 fn prefix_query(word: &str) -> String {
     format!("{}*", phrase(&index_text(word)))
 }

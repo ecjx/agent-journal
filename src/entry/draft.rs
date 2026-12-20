@@ -102,12 +102,12 @@ mod tests {
     #[test]
     fn parses_headers_and_body() {
         let draft = parse(
-            "agent: Claude\nkind: fix\ntitle: Bed levels\ntopic: Arena  Audio\ntopic: arena audio\ncommit: e94fd2de\n\nWhy it changed.\n\n- detail\n",
+            "agent: Claude\nkind: fix\ntitle: Retry limits\ntopic: Payment  Webhooks\ntopic: payment webhooks\ncommit: d1e2f3a4\n\nWhy it changed.\n\n- detail\n",
         )
         .unwrap();
         assert_eq!(draft.agent, "claude");
-        assert_eq!(draft.topics, vec!["arena audio"]);
-        assert_eq!(draft.commits, vec!["e94fd2de"]);
+        assert_eq!(draft.topics, vec!["payment webhooks"]);
+        assert_eq!(draft.commits, vec!["d1e2f3a4"]);
         assert_eq!(draft.body, "Why it changed.\n\n- detail");
     }
 

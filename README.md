@@ -47,9 +47,9 @@ Run the deployed binary from the repository, for example `.journal/bin/macos/jou
   model: claude-opus-5-5
   session: <Claude Code session id>
   kind: fix
-  title: Arena audio — each stage's bed evened out under its music
-  topic: arena audio
-  commit: e94fd2de
+  title: Payments — webhook retries back off instead of failing
+  topic: payment webhooks
+  commit: d1e2f3a4
 
   What was asked, what changed and why, what was tried, what is open.
   ```
@@ -70,10 +70,10 @@ Run the deployed binary from the repository, for example `.journal/bin/macos/jou
 
 A query is the entries that match every word, together with `--topic` and `--commit`:
 
-- **Words.** An FTS5 index (`unicode61`, diacritics folded) over title, topics and body. A word matches tokens that start with it (`torn` finds tornado) and several tokens in order (`bed-levels`). Chinese, Japanese and Korean characters are indexed one by one, so any run of them is found (`扔扔` in 扔扔乐).
+- **Words.** An FTS5 index (`unicode61`, diacritics folded) over title, topics and body. A word matches tokens that start with it (`webh` finds webhook) and several tokens in order (`retry-limits`). Chinese, Japanese and Korean characters are indexed one by one, so any run of them is found (`数据` in 数据库).
 - **Commits.** A word of 4 or more hex digits also matches the commits entries name and the `HEAD` they were written at, by prefix.
-- **Inside words.** A word also matches up to 200 words of the journal's own vocabulary that hold it past their start, the most used first, so `nado` finds tornado. They come from a trigram index of the vocabulary, so the index over the text stays a prefix index. On a journal of 464 entries, `ing` (200 such words) takes about 30 ms.
-- **Typos.** A word found neither way is replaced by up to three vocabulary words whose normalized Damerau–Levenshtein similarity is 0.75 or more. Candidates come from the same trigram index. The output says so: `tornadoe → tornado`.
+- **Inside words.** A word also matches up to 200 words of the journal's own vocabulary that hold it past their start, the most used first, so `hook` finds webhook. They come from a trigram index of the vocabulary, so the index over the text stays a prefix index. On a journal of 464 entries, `ing` (200 such words) takes about 30 ms.
+- **Typos.** A word found neither way is replaced by up to three vocabulary words whose normalized Damerau–Levenshtein similarity is 0.75 or more. Candidates come from the same trigram index. The output says so: `webhok → webhook`.
 - **Topics.** `--topic` matches a topic equal to it, containing it, or with Jaro–Winkler similarity 0.85 or more; the topics used are printed.
 - **Order.** bm25 over the words (title 5, topics 3, body 1); then entries naming a searched SHA; then the newest.
 

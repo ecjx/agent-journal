@@ -20,7 +20,7 @@ pub fn can_widen(word: &str) -> bool {
     word.chars().any(char::is_alphabetic) && words(word).next().is_some()
 }
 
-/// Vocabulary words holding the word past their start (`nado` in tornado), which its prefix match misses.
+/// Vocabulary words holding the word past their start (`hook` in webhook), which its prefix match misses.
 pub fn holding(cache: &Cache, word: &str) -> Result<Vec<String>> {
     cache::vocabulary_containing(cache, &word.to_lowercase(), HOLDING_KEEP)
 }

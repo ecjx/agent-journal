@@ -37,9 +37,9 @@ Run from the repository root.
    model: <your model id>
    session: <session id>
    kind: fix
-   title: Arena audio — each stage's bed evened out under its music
-   topic: arena audio
-   commit: e94fd2de
+   title: Payments — webhook retries back off instead of failing
+   topic: payment webhooks
+   commit: d1e2f3a4
 
    Summarize the request, the decision and its rationale.
    Include what was tested, what was dropped and what remains open.

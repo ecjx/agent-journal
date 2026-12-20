@@ -10,59 +10,68 @@ fn entries_round_trip_through_add_read_and_search() {
     let scratch = Scratch::new();
     let sha = scratch.git(&["rev-parse", "HEAD"]).trim().to_string();
     let entry = format!(
-        "agent: claude\nmodel: claude-opus-5-5\nsession: s1\nkind: fix\ntitle: Arena audio — tornado bed\ntopic: Arena Audio\ncommit: {}\n\nThe tornado bed was too loud.\n",
+        "agent: claude\nmodel: claude-opus-5-5\nsession: s1\nkind: fix\ntitle: Payments — webhook retries\ntopic: Payment Webhooks\ncommit: {}\n\nThe webhook retried too often.\n",
         &sha[..8]
     );
     scratch.ok("journal", &["add"], &entry);
     scratch.add(
         "s1",
-        "Menus — 扔扔乐 title",
-        "The title reads 扔扔乐 in Chinese.",
+        "Docs — 数据库 title",
+        "The title reads 数据库 in Chinese.",
     );
 
     let titles = scratch.ok("read", &["--titles"], "");
-    assert!(titles.contains("Arena audio — tornado bed"), "{titles}");
-    assert!(titles.contains("Menus — 扔扔乐 title"), "{titles}");
+    assert!(titles.contains("Payments — webhook retries"), "{titles}");
+    assert!(titles.contains("Docs — 数据库 title"), "{titles}");
     let full = scratch.ok("read", &[], "");
     assert!(
         full.contains("claude/claude-opus-5-5 · fix · main@"),
         "{full}"
     );
     assert!(
-        full.contains(&format!("topics: arena audio · commits: {}", &sha[..8])),
+        full.contains(&format!(
+            "topics: payment webhooks · commits: {}",
+            &sha[..8]
+        )),
         "{full}"
     );
 
-    let typo = scratch.ok("search", &["tornadoe"], "");
-    assert!(typo.starts_with("tornadoe → tornado"), "{typo}");
-    assert!(typo.contains("Arena audio — tornado bed"), "{typo}");
-    let short_chinese = scratch.ok("search", &["扔扔"], "");
+    let typo = scratch.ok("search", &["webhok"], "");
+    assert!(typo.starts_with("webhok → webhook"), "{typo}");
+    assert!(typo.contains("Payments — webhook retries"), "{typo}");
+    let short_chinese = scratch.ok("search", &["数据"], "");
     assert!(
-        short_chinese.contains("Menus — 扔扔乐 title"),
+        short_chinese.contains("Docs — 数据库 title"),
         "{short_chinese}"
     );
-    assert!(!short_chinese.contains("tornado bed"), "{short_chinese}");
-    let inner_chinese = scratch.ok("search", &["扔乐"], "");
     assert!(
-        inner_chinese.contains("Menus — 扔扔乐 title"),
+        !short_chinese.contains("webhook retries"),
+        "{short_chinese}"
+    );
+    let inner_chinese = scratch.ok("search", &["据库"], "");
+    assert!(
+        inner_chinese.contains("Docs — 数据库 title"),
         "{inner_chinese}"
     );
-    let prefix = scratch.ok("search", &["torn"], "");
-    assert!(prefix.contains("Arena audio — tornado bed"), "{prefix}");
+    let prefix = scratch.ok("search", &["webh"], "");
+    assert!(prefix.contains("Payments — webhook retries"), "{prefix}");
     assert!(!prefix.contains('→'), "{prefix}");
-    let inside = scratch.ok("search", &["nado"], "");
-    assert!(inside.contains("Arena audio — tornado bed"), "{inside}");
+    let inside = scratch.ok("search", &["hook"], "");
+    assert!(inside.contains("Payments — webhook retries"), "{inside}");
     assert!(!inside.contains('→'), "{inside}");
     let by_commit = scratch.ok("search", &[&sha[..6]], "");
     let first_hit = by_commit.lines().next().unwrap();
     assert!(
-        first_hit.contains("Arena audio — tornado bed"),
+        first_hit.contains("Payments — webhook retries"),
         "{by_commit}"
     );
-    let by_topic = scratch.ok("search", &["--topic", "arena audo"], "");
-    assert!(by_topic.starts_with("topics: arena audio"), "{by_topic}");
+    let by_topic = scratch.ok("search", &["--topic", "payment webhoks"], "");
+    assert!(
+        by_topic.starts_with("topics: payment webhooks"),
+        "{by_topic}"
+    );
     let topics = scratch.ok("search", &["--topics"], "");
-    assert_eq!(topics.trim(), "1  arena audio");
+    assert_eq!(topics.trim(), "1  payment webhooks");
     assert_eq!(
         scratch.ok("search", &["nothing-like-this"], "").trim(),
         "no entries match"
@@ -264,7 +273,7 @@ fn import_turns_sections_into_entries_once() {
     scratch.commit_file(
         "docs/journal/2026/12/18.md",
         &format!(
-            "# 2026-12-18\n\n## Arena audio — beds\n\nLevels after `{}`.\n\n```\n## not a heading\n```\n\n---\n\n## Menus\n\nTitle text.\n",
+            "# 2026-12-18\n\n## Payment webhooks — retries\n\nLimits after `{}`.\n\n```\n## not a heading\n```\n\n---\n\n## Menus\n\nTitle text.\n",
             &sha[..8]
         ),
         "Day 18",
@@ -285,9 +294,12 @@ fn import_turns_sections_into_entries_once() {
     assert!(again.starts_with("nothing new"), "{again}");
 
     let day = scratch.ok("read", &["2026-12-18"], "");
-    assert!(day.contains("## Arena audio — beds\n"), "{day}");
+    assert!(day.contains("## Payment webhooks — retries\n"), "{day}");
     assert!(
-        day.contains(&format!("topics: arena audio · commits: {}", &sha[..8])),
+        day.contains(&format!(
+            "topics: payment webhooks · commits: {}",
+            &sha[..8]
+        )),
         "{day}"
     );
     assert!(day.contains("## not a heading"), "{day}");
@@ -775,11 +787,11 @@ fn uncommitted_headings_use_the_file_day_and_old_imports_stay_idempotent() {
 #[test]
 fn a_word_also_finds_the_longer_words_that_hold_it() {
     let scratch = Scratch::new();
-    scratch.add("s1", "Rainland", "Two tornadoes pull and toss.");
-    scratch.add("s2", "Fragments", "The word nado on its own.");
-    let found = scratch.ok("search", &["nado"], "");
+    scratch.add("s1", "Delivery", "Two webhooks retry and back off.");
+    scratch.add("s2", "Fragments", "The word hook on its own.");
+    let found = scratch.ok("search", &["hook"], "");
     assert!(
-        found.contains("Rainland") && found.contains("Fragments"),
+        found.contains("Delivery") && found.contains("Fragments"),
         "{found}"
     );
     assert!(!found.contains('→'), "{found}");
