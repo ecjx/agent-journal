@@ -14,9 +14,9 @@ Run from the repository root, with the binary for this OS:
 | Linux | `.journal/bin/linux/search` |
 | Windows | `.journal/bin/windows/search.exe` |
 
-- `search tornado warmup` — entries holding every word; a word matches as a prefix (`torn` finds tornado), Chinese by characters (`扔扔`). A word found nowhere is widened to close words, and the first line says so (`tornadoe → tornado`).
-- `search e94fd2de` — 4 or more hex digits also match commits the entries name and the HEAD they were written at.
-- `--topic "arena audio"` — entries with that topic, one containing it or one close to it; `--commit <sha>` — by commit only.
+- `search webhook retries` — entries holding every word; a word matches as a prefix (`webh` finds webhook), Chinese by characters (`数据`). A word found nowhere is widened to close words, and the first line says so (`webhok → webhook`).
+- `search d1e2f3a4` — 4 or more hex digits also match commits the entries name and the HEAD they were written at.
+- `--topic "payment webhooks"` — entries with that topic, one containing it or one close to it; `--commit <sha>` — by commit only.
 - `--limit 50` — more than the default 20; `search --topics` — the topics in use, most used first.
 
 Each hit is one line (time, machine, kind, id, title) and an excerpt; `read --id <id>` shows the whole entry.

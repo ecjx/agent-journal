@@ -1,0 +1,2 @@
+# Every checkout keeps LF, so a build on any OS embeds the same skill text.
+* text=auto eol=lf

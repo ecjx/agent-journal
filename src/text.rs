@@ -48,19 +48,19 @@ mod tests {
 
     #[test]
     fn words_skip_cjk_numbers_and_short_runs() {
-        let found: Vec<String> = words("Tornado's 2026 扔扔乐 bed-levels at e94fd2de").collect();
-        assert_eq!(found, vec!["tornado", "bed", "levels", "e94fd2de"]);
+        let found: Vec<String> = words("Webhook's 2026 数据库 log-limits at d1e2f3a4").collect();
+        assert_eq!(found, vec!["webhook", "log", "limits", "d1e2f3a4"]);
     }
 
     #[test]
     fn index_text_stands_cjk_characters_apart() {
-        assert_eq!(index_text("扔扔乐title"), " 扔  扔  乐 title");
+        assert_eq!(index_text("数据库title"), " 数  据  库 title");
     }
 
     #[test]
     fn trigrams_are_distinct_windows() {
         assert_eq!(trigrams("aaaa"), vec!["aaa"]);
-        assert_eq!(trigrams("扔扔乐a"), vec!["扔扔乐", "扔乐a"]);
+        assert_eq!(trigrams("数据库a"), vec!["数据库", "据库a"]);
         assert!(trigrams("ab").is_empty());
     }
 }

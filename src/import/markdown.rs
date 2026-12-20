@@ -112,7 +112,7 @@ fn finish((line, title, mut lines): (usize, String, Vec<&str>)) -> Section {
     Section { line, title, body }
 }
 
-/// Hex strings inside backticks that may name commits, such as `e94fd2de` or `55bf35be..72ca71c7`.
+/// Hex strings inside backticks that may name commits, such as `d1e2f3a4` or `3a5b7c9d..4e6f8a0b`.
 pub fn commit_tokens(body: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     for (index, segment) in body.split('`').enumerate() {
@@ -135,12 +135,12 @@ mod tests {
 
     #[test]
     fn sections_skip_fenced_headings_and_separators() {
-        let text = "# 2026-12-18\n\n## Audio — beds\n\nText `e94fd2de`.\n\n```\n## not a heading\n```\n\n---\n\n## Menus\n\nMore.\n";
+        let text = "# 2026-12-18\n\n## Payments — retries\n\nText `d1e2f3a4`.\n\n```\n## not a heading\n```\n\n---\n\n## Menus\n\nMore.\n";
         let found = sections(text);
         assert_eq!(found.len(), 2);
         assert_eq!(
             (found[0].line, found[0].title.as_str()),
-            (3, "Audio — beds")
+            (3, "Payments — retries")
         );
         assert!(found[0].body.ends_with("```"), "{:?}", found[0].body);
         assert_eq!(found[1].body, "More.");
@@ -159,8 +159,8 @@ mod tests {
     #[test]
     fn commit_tokens_split_ranges() {
         assert_eq!(
-            commit_tokens("pushed `55bf35be..72ca71c7` and `e94fd2de`, not `1843` or e94fd2de"),
-            vec!["55bf35be", "72ca71c7", "e94fd2de"]
+            commit_tokens("pushed `3a5b7c9d..4e6f8a0b` and `d1e2f3a4`, not `1843` or d1e2f3a4"),
+            vec!["3a5b7c9d", "4e6f8a0b", "d1e2f3a4"]
         );
     }
 }

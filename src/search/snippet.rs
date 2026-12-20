@@ -57,13 +57,13 @@ mod tests {
     #[test]
     fn snippets_centre_on_the_first_term_and_fold_case() {
         let body = format!(
-            "{} The Tornado gathers for twelve seconds.\nThen it lands.",
+            "{} The Webhook retries for twelve seconds.\nThen it stops.",
             "x ".repeat(60)
         );
-        let text = snippet(&body, &["tornado".to_string()]);
+        let text = snippet(&body, &["webhook".to_string()]);
         assert!(text.starts_with('…'), "{text}");
         assert!(
-            text.contains("The Tornado gathers for twelve seconds. Then it lands."),
+            text.contains("The Webhook retries for twelve seconds. Then it stops."),
             "{text}"
         );
     }
