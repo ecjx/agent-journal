@@ -1,0 +1,132 @@
+use std::ffi::OsString;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
+use serde_json::{Value, json};
+
+use crate::entry::draft;
+use crate::hex;
+use crate::repo::paths;
+use crate::tools::repository_root;
+use crate::{import, machine, setup, store};
+
+/// Write to the repository's append-only journal; the only tool that writes to it.
+#[derive(Parser)]
+#[command(name = "journal", version)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Append an entry from stdin: `key: value` headers, a blank line, then the Markdown body.
+    ///
+    /// Headers: agent, kind, title (required); model, session; topic and commit (repeatable).
+    Add,
+    /// Import a Markdown journal of YYYY/MM/DD.md files; each `## ` section becomes an entry.
+    ImportMarkdown { dir: PathBuf },
+    /// Configure the machine and git textconv, optionally install agent hooks and skills.
+    Setup {
+        #[arg(long, conflicts_with = "no_machine")]
+        machine: Option<String>,
+        /// Leave the machine name unchanged.
+        #[arg(long)]
+        no_machine: bool,
+        /// Leave git's textconv unchanged.
+        #[arg(long)]
+        no_git: bool,
+        /// Enable Claude Code's automatic /journal run at session end.
+        #[arg(long)]
+        claude: bool,
+        /// Give Codex journaling instructions at startup and verify at session end.
+        #[arg(long)]
+        codex: bool,
+    },
+    #[command(hide = true)]
+    CodexHook,
+}
+
+pub fn run(args: Vec<OsString>) -> Result<()> {
+    let cli = Cli::parse_from(args);
+    let root = repository_root()?;
+    match cli.command {
+        Command::Add => add(&root),
+        Command::ImportMarkdown { dir } => import::run(&root, &dir),
+        Command::Setup {
+            machine,
+            no_machine,
+            no_git,
+            claude,
+            codex,
+        } => {
+            if !no_machine {
+                println!("{}", setup::machine(&root, machine.as_deref())?);
+            }
+            if !no_git {
+                println!("{}", setup::textconv(&root)?);
+            }
+            if claude {
+                setup::claude(&root)?;
+            }
+            if codex {
+                setup::codex(&root)?;
+            }
+            setup::guidance();
+            Ok(())
+        }
+        Command::CodexHook => codex_hook(&root),
+    }
+}
+
+fn codex_hook(root: &Path) -> Result<()> {
+    let event: Value =
+        serde_json::from_reader(std::io::stdin().lock()).context("invalid Codex hook JSON")?;
+    let session = event["session_id"]
+        .as_str()
+        .filter(|id| !id.is_empty() && paths::file_safe(id) == *id)
+        .context("invalid Codex session_id")?;
+    match event["hook_event_name"].as_str() {
+        Some("SessionStart") => {
+            let context = format!(
+                "Before finishing work worth recording, use the $journal skill with `agent: codex` and `session: {session}`. Check existing entries first. Skip questions-only work. Never record secrets, personal data or raw transcripts."
+            );
+            println!(
+                "{}",
+                json!({"hookSpecificOutput": {
+                    "hookEventName": "SessionStart", "additionalContext": context
+                }})
+            );
+        }
+        Some("SessionEnd") => {
+            let machine = machine::name(root)?;
+            if !store::session_recorded(root, &machine, session, "codex")? {
+                eprintln!(
+                    "no journal entry for this Codex session on this machine; expected for questions-only sessions"
+                );
+            }
+        }
+        _ => bail!("unsupported Codex hook_event_name"),
+    }
+    Ok(())
+}
+
+fn add(root: &Path) -> Result<()> {
+    let mut text = String::new();
+    std::io::stdin()
+        .read_to_string(&mut text)
+        .context("the entry on stdin is not UTF-8 text")?;
+    let added = store::add(root, draft::parse(&text)?)?;
+    println!(
+        "added {} to {}",
+        hex::short(&added.entry.id),
+        paths::repo_relative(root, &added.part)
+    );
+    if added.new_session {
+        let session = &added.entry.session;
+        println!("session {session} (pass `session: {session}` to add to it)");
+    }
+    Ok(())
+}
