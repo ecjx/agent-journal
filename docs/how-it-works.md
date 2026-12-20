@@ -126,14 +126,19 @@ Linux and Windows are cross-compiled with `cargo-zigbuild` run through `uvx`, bo
 ## Deploy
 
 ```bash
-./deploy.sh <repository> [--machine NAME] [--codex] [--claude]
+bash install.sh <repository> [--machine NAME] [--codex] [--claude]   # a release's install.sh
+./deploy.sh <repository> [--machine NAME] [--codex] [--claude]       # this checkout, built
 ```
 
-Deployment builds and copies the binaries, adds ignore and attribute rules, verifies that Git can track the binaries and parts, then runs `journal setup` with the selected options. Nothing is committed. In another clone, run `.journal/bin/<os>/journal setup` with the appropriate agent flags.
+A release's `install.sh` downloads that release's archive and installs it only if its SHA-256 is the one `package.sh` wrote into the script. `deploy.sh` runs `build.sh`, then `install.sh --from dist`. Either way the binaries are copied, ignore and attribute rules added, Git is checked to track the binaries and parts, then `journal setup` runs with the selected options. Nothing is committed. In another clone, run `.journal/bin/<os>/journal setup` with the appropriate agent flags.
+
+## Release
+
+Set `version` in `Cargo.toml`, merge, then push the tag `v<version>`; only the owner can create `v*` tags. `.github/workflows/release.yml` builds on macOS, packs `dist/` into `release/` with `package.sh`, installs that archive in a new repository on each OS and writes, reads and searches an entry, then attests and publishes the archive and `install.sh`. Pull requests run every step but publishing. Releases are immutable: a fix ships as a new version.
 
 ## Limits
 
-- Each deploy adds about 12 MB of binaries (three blobs) to the repository's history; deploy again only for a new version.
+- Each install adds about 12 MB of binaries (three blobs) to the repository's history; install again only for a new version.
 - Linux and Windows binaries are x86_64 only.
 - Git treats parts as binary during merges (`-merge`). Keep machine names distinct and avoid running Git operations concurrently with a journal write.
 - `read` and `search` see the working tree's parts: another branch's entries appear once merged.

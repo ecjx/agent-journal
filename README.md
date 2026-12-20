@@ -13,19 +13,20 @@ Git records what changed. agent-journal records why: what each agent session was
 - **Readable in git:** `git log -p` shows new entries as text
 - **Nothing for teammates to install:** the binaries are committed with the journal
 
-**Runs on** macOS (Apple Silicon and Intel), Linux x86_64 and Windows x86_64. Deploying and building need a Mac.
+**Runs on** macOS (Apple Silicon and Intel), Linux x86_64 and Windows x86_64. Building needs a Mac.
 
 **Works with** Claude Code and Codex (skills and hooks), and any agent or script that can write to stdin.
 
 ## Quick start
 
-On a Mac with [Rust](https://rustup.rs), [uv](https://docs.astral.sh/uv/) and the Xcode command line tools:
+On macOS, Linux or Windows (Git Bash):
 
 ```sh
-git clone https://github.com/ecjx/agent-journal
-cd agent-journal
-./deploy.sh ~/code/my-repo --claude --codex   # flags optional: each agent's skills and hooks
+curl -fsSLO https://github.com/ecjx/agent-journal/releases/latest/download/install.sh
+bash install.sh ~/code/my-repo --claude --codex   # flags optional: each agent's skills and hooks
 ```
+
+`install.sh` refuses an archive whose checksum differs from the one it was released with; `gh attestation verify install.sh -R ecjx/agent-journal` checks that both came from this repository's release workflow.
 
 Then commit what it added to `my-repo`. Each other clone of `my-repo` runs `.journal/bin/<os>/journal setup` once.
 
@@ -73,8 +74,11 @@ On Linux use `.journal/bin/linux/`; on Windows, `.journal\bin\windows\*.exe`.
 
 ## Build and test
 
+On a Mac with [Rust](https://rustup.rs), [uv](https://docs.astral.sh/uv/) and the Xcode command line tools:
+
 ```sh
-./build.sh    # every OS, into dist/ (runs on macOS)
+./build.sh                    # every OS, into dist/
+./deploy.sh ~/code/my-repo    # build, then install that build (same flags as install.sh)
 cargo test
 ```
 

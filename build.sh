@@ -30,11 +30,11 @@ lipo -create -output dist/macos/journal \
 cp -f target/x86_64-unknown-linux-musl/release/journal dist/linux/journal
 cp -f target/x86_64-pc-windows-gnu/release/journal.exe dist/windows/journal.exe
 
-# One binary per OS runs the tool its file is named for, so the three files are copies.
+# One binary per OS runs the tool its file is named for, so the three files are hard links of it.
 for tool in "${TOOLS[@]}"; do
     [ "$tool" = journal ] && continue
-    cp -f dist/macos/journal "dist/macos/$tool"
-    cp -f dist/linux/journal "dist/linux/$tool"
-    cp -f dist/windows/journal.exe "dist/windows/$tool.exe"
+    ln -f dist/macos/journal "dist/macos/$tool"
+    ln -f dist/linux/journal "dist/linux/$tool"
+    ln -f dist/windows/journal.exe "dist/windows/$tool.exe"
 done
 ls -l dist/*/*
