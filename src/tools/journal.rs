@@ -56,21 +56,17 @@ struct HookAgent {
     name: &'static str,
     label: &'static str,
     skill: &'static str,
-    warning_exit: i32,
 }
 
-// Claude Code shows a SessionEnd hook's stderr to the user only on exit code 2.
 const CLAUDE: HookAgent = HookAgent {
     name: "claude",
     label: "Claude Code",
     skill: "/journal",
-    warning_exit: 2,
 };
 const CODEX: HookAgent = HookAgent {
     name: "codex",
     label: "Codex",
     skill: "$journal",
-    warning_exit: 0,
 };
 
 pub fn run(args: Vec<OsString>) -> Result<()> {
@@ -129,13 +125,11 @@ fn session_hook(root: &Path, agent: &HookAgent) -> Result<()> {
         }
         Some("SessionEnd") => {
             let machine = machine::name(root)?;
+            // Exit 0: Claude Code reports any other code as a failed hook, and a questions-only session is no failure.
             if !store::session_recorded(root, &machine, session, agent.name)? {
                 eprintln!(
                     "no journal entry for this {label} session on this machine; expected for questions-only sessions"
                 );
-                if agent.warning_exit != 0 {
-                    std::process::exit(agent.warning_exit);
-                }
             }
         }
         _ => bail!("unsupported {label} hook_event_name"),

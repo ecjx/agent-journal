@@ -665,7 +665,6 @@ struct Agent {
     untouched: &'static [&'static str],
     hook: &'static str,
     name: &'static str,
-    warning_exit: i32,
 }
 
 #[test]
@@ -677,7 +676,6 @@ fn claude_setup_registers_only_its_own_hooks_and_verifies_the_session() {
         untouched: &[".codex", ".agents", ".claude/settings.local.json"],
         hook: "claude-hook",
         name: "claude",
-        warning_exit: 2,
     });
 }
 
@@ -690,7 +688,6 @@ fn codex_setup_registers_only_its_own_hooks_and_verifies_the_session() {
         untouched: &[".claude"],
         hook: "codex-hook",
         name: "codex",
-        warning_exit: 0,
     });
 }
 
@@ -747,7 +744,7 @@ fn registers_only_its_own_hooks_and_verifies_the_session(agent: &Agent) {
     let event =
         r#"{"hook_event_name":"SessionEnd","session_id":"thread-9","transcript_path":"unused"}"#;
     let missing = scratch.run("journal", &[agent.hook], event);
-    assert_eq!(missing.status.code(), Some(agent.warning_exit));
+    assert!(missing.status.success());
     assert!(
         String::from_utf8(missing.stderr)
             .unwrap()
@@ -812,7 +809,7 @@ fn claude_hooks_run_through_sh_from_a_subdirectory() {
         String::from_utf8_lossy(&start.stderr)
     );
     assert!(String::from_utf8(start.stdout).unwrap().contains("s-7"));
-    assert_eq!(run_hook("SessionEnd").status.code(), Some(2));
+    assert!(run_hook("SessionEnd").status.success());
     scratch.ok(
         "journal",
         &["add"],
