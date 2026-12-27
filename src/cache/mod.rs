@@ -3,7 +3,7 @@
 mod lookup;
 mod open;
 mod query;
-mod scan;
+pub(crate) mod scan;
 mod sync;
 
 use rusqlite::Connection;

@@ -10,7 +10,7 @@ Three tools, built from one library for macOS, Linux and Windows:
 
 | Tool | Does |
 |---|---|
-| `journal` | the only writer: `add` an entry, `import-markdown` an old journal, `setup` a machine |
+| `journal` | the only writer: `add` an entry, `import-markdown` an old journal, `merge` all files into one, `setup` a machine |
 | `read` | a day's entries (default today), a session's, one by id |
 | `search` | entries by keywords (typos widened), topic or commit SHA |
 
@@ -22,6 +22,7 @@ Each OS has one binary that runs the tool its file is named for. A deployed repo
 |---|---|---|
 | `.journal/bin/{macos,linux,windows}/` | yes | `journal`, `read`, `search` (`.exe` on Windows) |
 | `.journal/db/<machine>/<session>-<8 hex>.db` | yes | one session's entries from one machine (a *part*) |
+| `.journal/db/<machine>/merged-<8 hex>.db` | yes | every entry up to a `journal merge`, from all machines |
 | `.journal/.gitignore` | yes | ignores `/cache/` and `*.db-journal`, keeps binaries and parts trackable |
 | `.journal/cache/index.db` | no | the index `read` and `search` use; derived, rebuilt at will |
 | `.claude/skills/journal*/SKILL.md`, `.claude/settings.json` | when selected | Claude Code skills and project hooks |
@@ -42,7 +43,7 @@ Run the deployed binary from the repository, for example `.journal/bin/macos/jou
 
 ## Rules
 
-- **Append-only.** The writer protects each table against `UPDATE`, `DELETE` and replacement inserts. Existing uncommitted parts gain replacement guards on their next append. Old committed parts stay byte-for-byte unchanged. A correction is a new entry naming the old one's id. The triggers cannot prevent someone from replacing a file or changing the schema.
+- **Append-only.** The writer protects each table against `UPDATE`, `DELETE` and replacement inserts. Existing uncommitted parts gain replacement guards on their next append. Old committed parts stay byte-for-byte unchanged until `journal merge` replaces them. A correction is a new entry naming the old one's id. The triggers cannot prevent someone from replacing a file or changing the schema.
 - **Part selection.** A machine writes under its own folder. An existing part must belong to the exact session and be absent from both `HEAD` and the Git index. Staging a part freezes it, including during a pending squash merge. The writer refuses ignored paths and stops if it cannot establish Git state.
 - **What an entry is.** Headers on stdin, a blank line, then the Markdown body:
 
@@ -94,6 +95,16 @@ One release benchmark on an M-series Mac indexed 10,000 parts and 30,000 entries
 
 An entry's id comes from its source path and section position. Files inside the repository use repository-relative paths, so distinct source directories can contain entries for the same date. External files use their canonical paths. Moving a source changes its identity. Earlier imports used only the day path and position, so a matching legacy id is recognized only when its title and body also match. Import only journals that were appended to. Inserting sections shifts later positions. A section whose text differs from the one already imported from its place stops the import, and nothing is written. Import a changed or rewritten journal from a folder with another name.
 
+## Merge
+
+`journal merge` copies every entry under `.journal/db/`, from all machines, into one new part in this machine's folder, `merged-<8 hex>.db`, then deletes the parts it copied. An `entry_machines` table keeps the machine each entry was written on.
+
+- The new part is read back and compared before anything is deleted. A part that cannot be read, or two different entries under one id, stops the merge with nothing deleted. If a deletion fails, run it again: identical copies are merged into one.
+- `add` and `import-markdown` wait while a merge runs (`.journal/cache/write.lock`). Stop agents that use an older binary first; it does not know the lock.
+- Nothing is committed. Parts already committed stay in git history; parts never committed exist only in the merged part afterwards. Commit `.journal/db` to share the result.
+- Later sessions write new parts beside the merged one. Each merge adds a full copy of the journal to git history, so merge rarely, and on one branch: two branches that both merge hold every entry twice until the next merge.
+- Update the binaries in every clone first: older ones show merged entries under the merging machine's name.
+
 ## Source
 
 One folder or file per system. A module uses only those above it in this table; held by review. No type carries behaviour: data are plain structs, and systems are free functions that take what they read and write.
@@ -106,10 +117,11 @@ One folder or file per system. A module uses only those above it in this table; 
 | `entry/` | what an entry is: fields, kinds, rules; `draft`, the text `add` reads; `time`, its formats | hex |
 | `repo/` | the repository: `git` calls, the journal's `paths` | hex |
 | `machine.rs` | this machine's name | repo |
-| `store/` | the part files: `schema`, `part` (open, append, read), `select` (the part rule), `write` (a draft into its part) | entry, hex, machine, repo, sqlite |
+| `store/` | the part files: `schema`, `part` (open, append, read), `select` (the part rule), `write` (a draft into its part, a merge into its own), `lock` (writers wait for a merge) | entry, hex, machine, repo, sqlite |
 | `cache/` | the derived index: `open`, `scan` (the disk), `sync`, `lookup`, `query` (what search is made of) | entry, hex, repo, sqlite, store, text |
 | `search/` | queries: `widen` (typos), `topics`, `snippet` | cache, entry, hex, text |
 | `import/` | a Markdown journal into entries; `markdown` reads it | cache, entry, repo, store |
+| `merge.rs` | every part into one, deleting the merged | cache, entry, repo, store |
 | `setup/` | machine and clone configuration, optional agent hooks and skills | machine, repo |
 | `tools/` | the three command lines, and `render` for their output | all above |
 

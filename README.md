@@ -54,6 +54,9 @@ EOF
 .journal/bin/macos/search webhook retries
 .journal/bin/macos/search --topic "payment webhooks"
 .journal/bin/macos/search --commit <sha>
+
+# merge every journal file into one and delete the merged files
+.journal/bin/macos/journal merge
 ```
 
 On Linux use `.journal/bin/linux/`; on Windows, `.journal\bin\windows\*.exe`.
@@ -63,7 +66,7 @@ On Linux use `.journal/bin/linux/`; on Windows, `.journal\bin\windows\*.exe`.
 ```text
 .journal/
 ├── bin/{macos,linux,windows}/   journal, read, search
-├── db/<machine>/*.db            one file per session (committed)
+├── db/<machine>/*.db            one file per session (committed); `journal merge` makes them one
 └── cache/                       search index (ignored)
 .claude/skills/journal*/         Claude Code skills (--claude)
 .claude/settings.json            Claude Code hooks (--claude)

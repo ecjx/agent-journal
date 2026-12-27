@@ -1,4 +1,5 @@
 mod common;
+#[allow(dead_code)]
 #[path = "../src/store/schema.rs"]
 mod schema;
 

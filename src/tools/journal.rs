@@ -10,7 +10,7 @@ use crate::entry::draft;
 use crate::hex;
 use crate::repo::paths;
 use crate::tools::repository_root;
-use crate::{import, machine, setup, store};
+use crate::{import, machine, merge, setup, store};
 
 /// Write to the repository's append-only journal; the only tool that writes to it.
 #[derive(Parser)]
@@ -28,6 +28,8 @@ enum Command {
     Add,
     /// Import a Markdown journal of YYYY/MM/DD.md files; each `## ` section becomes an entry.
     ImportMarkdown { dir: PathBuf },
+    /// Merge every journal file, from all machines, into one new file and delete the merged files.
+    Merge,
     /// Configure the machine and git textconv, optionally install agent hooks and skills.
     Setup {
         #[arg(long, conflicts_with = "no_machine")]
@@ -75,6 +77,7 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
     match cli.command {
         Command::Add => add(&root),
         Command::ImportMarkdown { dir } => import::run(&root, &dir),
+        Command::Merge => merge::run(&root),
         Command::Setup {
             machine,
             no_machine,

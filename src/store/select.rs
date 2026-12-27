@@ -13,6 +13,8 @@ use crate::store::part;
 /// The hex digits after a session's name that tell its parts apart.
 const SUFFIX_LENGTH: usize = 8;
 
+const MERGED_PREFIX: &str = "merged-";
+
 fn is_part_of(name: &str, prefix: &str) -> bool {
     name.strip_prefix(prefix)
         .and_then(|rest| rest.strip_suffix(".db"))
@@ -45,7 +47,9 @@ pub(crate) fn session_recorded(
 ) -> Result<bool> {
     let folder = paths::machine_dir(root, machine);
     let prefix = format!("{}-", paths::file_safe(session));
-    for name in matching_parts(&folder, &prefix)? {
+    let mut parts = matching_parts(&folder, &prefix)?;
+    parts.extend(matching_parts(&folder, MERGED_PREFIX)?);
+    for name in parts {
         if part::has_entry(&folder.join(name), session, agent)? {
             return Ok(true);
         }
@@ -74,6 +78,15 @@ pub fn select_part(
             }
         }
     }
+    unused_part(&folder, &prefix)
+}
+
+/// The path for a new merged part in this machine's folder.
+pub fn new_merged_part(root: &Path, machine: &str) -> Result<PathBuf> {
+    unused_part(&paths::machine_dir(root, machine), MERGED_PREFIX)
+}
+
+fn unused_part(folder: &Path, prefix: &str) -> Result<PathBuf> {
     loop {
         let suffix = &entry::new_id()[..SUFFIX_LENGTH];
         let candidate = folder.join(format!("{prefix}{suffix}.db"));
