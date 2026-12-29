@@ -10,10 +10,9 @@ use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 
 use crate::cache::Cache;
 use crate::cache::scan::{self, Stamp};
-use crate::entry::Entry;
 use crate::hex;
 use crate::repo::paths;
-use crate::store;
+use crate::store::{self, PartContents};
 use crate::text::{index_text, words};
 
 /// A folder changed this recently may change again within the file system's clock tick.
@@ -48,7 +47,7 @@ fn known_files(connection: &Connection, machine: &str) -> Result<HashMap<String,
 fn write_changes(
     transaction: &Transaction,
     gone: &[String],
-    loaded: Vec<(Stamp, Result<Vec<Entry>>)>,
+    loaded: Vec<(Stamp, Result<PartContents>)>,
 ) -> Result<bool> {
     let mut complete = true;
     let mut forget_entries = transaction
@@ -82,14 +81,14 @@ fn write_changes(
         forget_file.execute([path])?;
     }
     for (stamp, result) in loaded {
-        let machine = stamp.path.split('/').next().unwrap_or_default();
-        let entries = match result {
-            Ok(entries) => entries,
+        let folder = stamp.path.split('/').next().unwrap_or_default();
+        let (entries, machines) = match result {
+            Ok(part) => part,
             Err(error) => {
                 // Left out of the manifest and its folder stored as unseen, so the next run tries it again.
                 eprintln!("skipping .journal/db/{}: {error:#}", stamp.path);
                 complete = false;
-                unsee_folder.execute([machine])?;
+                unsee_folder.execute([folder])?;
                 continue;
             }
         };
@@ -99,7 +98,7 @@ fn write_changes(
             let inserted = insert_entry.execute(params![
                 entry.id,
                 stamp.path,
-                machine,
+                machines.get(&entry.id).map_or(folder, String::as_str),
                 entry.created_at,
                 entry.day,
                 entry.agent,
@@ -117,7 +116,7 @@ fn write_changes(
                 // Retry this copy if the other branch's copy disappears. Keep the path
                 // in the manifest so its own unique entries can still be removed.
                 size = -1;
-                unsee_folder.execute([machine])?;
+                unsee_folder.execute([folder])?;
                 eprintln!(
                     "entry {} in .journal/db/{} is also in another file; showing one",
                     hex::short(&entry.id),
@@ -209,11 +208,11 @@ pub fn run(cache: &mut Cache, root: &Path) -> Result<()> {
         )?;
     }
     let db = paths::db_dir(root);
-    let loaded: Vec<(Stamp, Result<Vec<Entry>>)> = changed
+    let loaded: Vec<(Stamp, Result<PartContents>)> = changed
         .into_par_iter()
         .map(|stamp| {
-            let entries = store::read_part(&db.join(&stamp.path));
-            (stamp, entries)
+            let part = store::read_part_with_machines(&db.join(&stamp.path));
+            (stamp, part)
         })
         .collect();
     cache.complete = write_changes(&transaction, &gone_files, loaded)?;

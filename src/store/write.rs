@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 use chrono::Utc;
 use uuid::Uuid;
 
@@ -10,8 +10,11 @@ use crate::entry::draft::Draft;
 use crate::entry::{self, Entry, time};
 use crate::machine;
 use crate::repo::{git, paths};
-use crate::store::part::{append, open_to_append};
-use crate::store::select::select_part;
+use crate::store::lock::lock_for_append;
+use crate::store::part::{
+    Machines, append, append_merged, open_to_append, read_part_with_machines,
+};
+use crate::store::select::{new_merged_part, select_part};
 
 /// An entry `add` wrote, and the part it went to.
 pub struct Added {
@@ -93,12 +96,34 @@ fn append_to_session(
     if entries.iter().any(|entry| entry.session != session) {
         bail!("cannot append another session's entries to this part");
     }
+    let _lock = lock_for_append(root)?;
     let part = select_part(root, machine, session, head)?;
-    let relative = paths::repo_relative(root, &part);
+    refuse_ignored(root, &part)?;
+    let mut connection = open_to_append(&part)?;
+    append(&mut connection, entries)?;
+    Ok(part)
+}
+
+fn refuse_ignored(root: &Path, part: &Path) -> Result<()> {
+    let relative = paths::repo_relative(root, part);
     if git::is_ignored(root, &relative)? {
         bail!("git ignores {relative}; fix the ignore rules before writing a journal entry");
     }
+    Ok(())
+}
+
+/// Writes entries, ordered by time then id, to a new merged part and reads them back.
+pub(crate) fn write_merged(root: &Path, entries: &[Entry], machines: &Machines) -> Result<PathBuf> {
+    let part = new_merged_part(root, &machine::name(root)?)?;
+    refuse_ignored(root, &part)?;
     let mut connection = open_to_append(&part)?;
-    append(&mut connection, entries)?;
+    append_merged(&mut connection, entries, machines)?;
+    drop(connection);
+    let (written, written_machines) = read_part_with_machines(&part)?;
+    ensure!(
+        written == entries && written_machines == *machines,
+        "{} does not read back as written",
+        part.display()
+    );
     Ok(part)
 }

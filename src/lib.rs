@@ -5,6 +5,7 @@ pub mod entry;
 pub mod hex;
 pub mod import;
 pub mod machine;
+pub mod merge;
 pub mod repo;
 pub mod search;
 pub mod setup;

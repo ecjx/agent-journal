@@ -25,6 +25,10 @@ pub fn cache_file(root: &Path) -> PathBuf {
     root.join(JOURNAL_DIR).join("cache").join("index.db")
 }
 
+pub fn lock_file(root: &Path) -> PathBuf {
+    root.join(JOURNAL_DIR).join("cache").join("write.lock")
+}
+
 pub fn tool_path(root: &Path, tool: &str) -> PathBuf {
     root.join(JOURNAL_DIR)
         .join("bin")

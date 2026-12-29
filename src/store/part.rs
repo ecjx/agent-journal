@@ -4,11 +4,19 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::{Result, bail};
-use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
 
 use crate::entry::{Entry, validate};
 use crate::sqlite;
-use crate::store::schema::{PAGE_SIZE, REPLACEMENT_GUARDS, SCHEMA, SCHEMA_VERSION};
+use crate::store::schema::{
+    MACHINES_SCHEMA, PAGE_SIZE, REPLACEMENT_GUARDS, SCHEMA, SCHEMA_VERSION,
+};
+
+/// The machine each entry of a merged part was written on, by entry id.
+pub type Machines = HashMap<String, String>;
+
+/// A part's entries, and the machines it names for them.
+pub type PartContents = (Vec<Entry>, Machines);
 
 fn is_blank(connection: &Connection) -> Result<bool> {
     let objects: i64 =
@@ -73,12 +81,39 @@ fn initialize(connection: &mut Connection) -> Result<()> {
     sqlite::create_schema(connection, SCHEMA, SCHEMA_VERSION)
 }
 
-/// The single write path: appends entries in one transaction.
+/// Appends entries in one transaction.
 pub(super) fn append(connection: &mut Connection, entries: &[Entry]) -> Result<()> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    insert(&transaction, entries)?;
+    transaction.commit()?;
+    Ok(())
+}
+
+/// Fills a new merged part with entries and their machines in one transaction.
+pub(super) fn append_merged(
+    connection: &mut Connection,
+    entries: &[Entry],
+    machines: &Machines,
+) -> Result<()> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    insert(&transaction, entries)?;
+    transaction.execute_batch(MACHINES_SCHEMA)?;
+    {
+        let mut insert_machine = transaction
+            .prepare("INSERT INTO entry_machines (entry_id, machine) VALUES (?1, ?2)")?;
+        for (id, machine) in machines {
+            insert_machine.execute([id, machine])?;
+        }
+    }
+    transaction.commit()?;
+    Ok(())
+}
+
+/// The single write path into a part's entries.
+fn insert(transaction: &Transaction, entries: &[Entry]) -> Result<()> {
     for entry in entries {
         validate(entry)?;
     }
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     // Existing uncommitted parts can predate the replacement guards.
     transaction.execute_batch(REPLACEMENT_GUARDS)?;
     {
@@ -112,8 +147,16 @@ pub(super) fn append(connection: &mut Connection, entries: &[Entry]) -> Result<(
             }
         }
     }
-    transaction.commit()?;
     Ok(())
+}
+
+fn read_machines(connection: &Connection) -> Result<Machines> {
+    if !connection.table_exists(None, "entry_machines")? {
+        return Ok(Machines::new());
+    }
+    let mut statement = connection.prepare("SELECT entry_id, machine FROM entry_machines")?;
+    let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 fn read_entries(connection: &Connection) -> Result<Vec<Entry>> {
@@ -163,6 +206,14 @@ pub fn read_part(path: &Path) -> Result<Vec<Entry>> {
     match open_to_read(path)? {
         Some(connection) => read_entries(&connection),
         None => Ok(Vec::new()),
+    }
+}
+
+/// Every entry of one part file, with the machines a merged part names; others are its folder's.
+pub fn read_part_with_machines(path: &Path) -> Result<PartContents> {
+    match open_to_read(path)? {
+        Some(connection) => Ok((read_entries(&connection)?, read_machines(&connection)?)),
+        None => Ok((Vec::new(), Machines::new())),
     }
 }
 

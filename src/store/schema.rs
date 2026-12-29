@@ -43,6 +43,21 @@ CREATE TRIGGER entry_commits_no_delete BEFORE DELETE ON entry_commits
 BEGIN SELECT RAISE(ABORT, 'journal is append-only'); END;
 ";
 
+// Only a merged part has this table: elsewhere an entry's machine is its part's folder.
+pub const MACHINES_SCHEMA: &str = "
+CREATE TABLE entry_machines (
+    entry_id TEXT PRIMARY KEY NOT NULL REFERENCES entries (id),
+    machine TEXT NOT NULL
+);
+CREATE TRIGGER entry_machines_no_update BEFORE UPDATE ON entry_machines
+BEGIN SELECT RAISE(ABORT, 'journal is append-only'); END;
+CREATE TRIGGER entry_machines_no_delete BEFORE DELETE ON entry_machines
+BEGIN SELECT RAISE(ABORT, 'journal is append-only'); END;
+CREATE TRIGGER entry_machines_no_replace BEFORE INSERT ON entry_machines
+WHEN EXISTS (SELECT 1 FROM entry_machines WHERE entry_id = new.entry_id OR rowid = new.rowid)
+BEGIN SELECT RAISE(ABORT, 'journal is append-only'); END;
+";
+
 // REPLACE can delete a conflicting key or rowid without firing DELETE triggers.
 pub const REPLACEMENT_GUARDS: &str = "
 CREATE TRIGGER IF NOT EXISTS entries_no_replace BEFORE INSERT ON entries

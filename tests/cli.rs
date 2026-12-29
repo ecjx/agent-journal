@@ -665,7 +665,6 @@ struct Agent {
     untouched: &'static [&'static str],
     hook: &'static str,
     name: &'static str,
-    warning_exit: i32,
 }
 
 #[test]
@@ -677,7 +676,6 @@ fn claude_setup_registers_only_its_own_hooks_and_verifies_the_session() {
         untouched: &[".codex", ".agents", ".claude/settings.local.json"],
         hook: "claude-hook",
         name: "claude",
-        warning_exit: 2,
     });
 }
 
@@ -690,7 +688,6 @@ fn codex_setup_registers_only_its_own_hooks_and_verifies_the_session() {
         untouched: &[".claude"],
         hook: "codex-hook",
         name: "codex",
-        warning_exit: 0,
     });
 }
 
@@ -747,7 +744,7 @@ fn registers_only_its_own_hooks_and_verifies_the_session(agent: &Agent) {
     let event =
         r#"{"hook_event_name":"SessionEnd","session_id":"thread-9","transcript_path":"unused"}"#;
     let missing = scratch.run("journal", &[agent.hook], event);
-    assert_eq!(missing.status.code(), Some(agent.warning_exit));
+    assert!(missing.status.success());
     assert!(
         String::from_utf8(missing.stderr)
             .unwrap()
@@ -764,7 +761,7 @@ fn registers_only_its_own_hooks_and_verifies_the_session(agent: &Agent) {
     );
     let present = scratch.run("journal", &[agent.hook], event);
     assert!(present.status.success() && present.stderr.is_empty());
-    assert!(!scratch.repo.join(".journal/cache").exists());
+    assert!(!scratch.repo.join(".journal/cache/index.db").exists());
     assert!(
         scratch
             .fails(
@@ -812,7 +809,7 @@ fn claude_hooks_run_through_sh_from_a_subdirectory() {
         String::from_utf8_lossy(&start.stderr)
     );
     assert!(String::from_utf8(start.stdout).unwrap().contains("s-7"));
-    assert_eq!(run_hook("SessionEnd").status.code(), Some(2));
+    assert!(run_hook("SessionEnd").status.success());
     scratch.ok(
         "journal",
         &["add"],
@@ -912,4 +909,125 @@ fn a_word_also_finds_the_longer_words_that_hold_it() {
         "{found}"
     );
     assert!(!found.contains('→'), "{found}");
+}
+
+#[test]
+fn merge_leaves_one_file_with_every_entry_and_its_machine() {
+    let scratch = Scratch::new();
+    scratch.add("s1", "Committed", "first body");
+    scratch.commit_all("Journal");
+    scratch.add("s1", "Uncommitted", "second body");
+    scratch.git(&["config", "agent-journal.machine", "other-mac"]);
+    scratch.ok(
+        "journal",
+        &["add"],
+        "agent: codex\nsession: s2\nkind: fix\ntitle: Elsewhere\ntopic: b\ntopic: a\ncommit: HEAD\n\nthird body\n",
+    );
+    scratch.git(&["config", "agent-journal.machine", MACHINE]);
+    let before = scratch.ok("read", &[], "");
+    assert!(before.contains("other-mac"), "{before}");
+
+    let printed = scratch.ok("journal", &["merge"], "");
+    assert!(
+        printed.contains("merged 3 entries from 3 files"),
+        "{printed}"
+    );
+    let merged = scratch.parts();
+    assert_eq!(merged.len(), 1);
+    assert!(merged[0].starts_with("merged-"), "{merged:?}");
+    let other = scratch.repo.join(".journal/db/other-mac");
+    assert_eq!(fs::read_dir(other).unwrap().count(), 0);
+    assert_eq!(scratch.ok("read", &[], ""), before);
+    assert!(scratch.ok("search", &["third"], "").contains("Elsewhere"));
+
+    assert!(
+        scratch
+            .ok("journal", &["merge"], "")
+            .contains("nothing to merge")
+    );
+    assert_eq!(scratch.parts(), merged);
+
+    // Merging again, on another machine, keeps the machines the first merge recorded.
+    scratch.commit_all("Merge the journal");
+    scratch.add("s1", "Later", "fourth body");
+    let before = scratch.ok("read", &[], "");
+    scratch.git(&["config", "agent-journal.machine", "third-mac"]);
+    scratch.ok("journal", &["merge"], "");
+    assert!(scratch.parts().is_empty());
+    assert_eq!(scratch.ok("read", &[], ""), before);
+}
+
+#[test]
+fn a_merged_session_still_counts_as_recorded() {
+    let scratch = Scratch::new();
+    scratch.add("s1", "One", "body");
+    scratch.add("s2", "Two", "body");
+    scratch.ok("journal", &["merge"], "");
+    let event = r#"{"hook_event_name":"SessionEnd","session_id":"s1"}"#;
+    let output = scratch.run("journal", &["claude-hook"], event);
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+}
+
+#[test]
+fn merge_drops_identical_copies_but_deletes_nothing_when_copies_differ_or_cannot_be_read() {
+    let scratch = Scratch::new();
+    let part = scratch.repo.join(scratch.add("s1", "One", "body"));
+    let folder = scratch.repo.join(".journal/db/other");
+    fs::create_dir_all(&folder).unwrap();
+    let copy = folder.join("s1-0000abcd.db");
+
+    fs::write(
+        &copy,
+        "not a database, though long enough to be read as one",
+    )
+    .unwrap();
+    let error = scratch.fails("journal", &["merge"], "");
+    assert!(error.contains("nothing merged"), "{error}");
+    assert!(part.exists() && copy.exists());
+
+    fs::copy(&part, &copy).unwrap();
+    let connection = rusqlite::Connection::open(&copy).unwrap();
+    connection
+        .execute_batch("DROP TRIGGER entries_no_update; UPDATE entries SET title = 'Changed';")
+        .unwrap();
+    drop(connection);
+    let error = scratch.fails("journal", &["merge"], "");
+    assert!(error.contains("differs from its copy"), "{error}");
+    assert!(part.exists() && copy.exists());
+    assert_eq!(scratch.parts().len(), 1);
+
+    fs::copy(&part, &copy).unwrap();
+    let printed = scratch.ok("journal", &["merge"], "");
+    assert!(
+        printed.contains("merged 1 entries from 2 files"),
+        "{printed}"
+    );
+    assert!(!part.exists() && !copy.exists());
+}
+
+#[test]
+fn entries_added_during_a_merge_are_kept() {
+    const WRITERS: usize = 4;
+    const ENTRIES_EACH: usize = 8;
+    let scratch = Scratch::new();
+    std::thread::scope(|scope| {
+        for writer in 0..WRITERS {
+            let scratch = &scratch;
+            scope.spawn(move || {
+                for index in 0..ENTRIES_EACH {
+                    scratch.add(&format!("s{writer}"), &format!("Entry {index}"), "body");
+                }
+            });
+        }
+        for _ in 0..ENTRIES_EACH {
+            scratch.ok("journal", &["merge"], "");
+        }
+    });
+    scratch.ok("journal", &["merge"], "");
+    assert_eq!(scratch.parts().len(), 1);
+    assert_eq!(
+        scratch.ok("read", &["--titles"], "").lines().count(),
+        WRITERS * ENTRIES_EACH
+    );
 }

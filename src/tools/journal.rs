@@ -10,7 +10,7 @@ use crate::entry::draft;
 use crate::hex;
 use crate::repo::paths;
 use crate::tools::repository_root;
-use crate::{import, machine, setup, store};
+use crate::{import, machine, merge, setup, store};
 
 /// Write to the repository's append-only journal; the only tool that writes to it.
 #[derive(Parser)]
@@ -28,6 +28,8 @@ enum Command {
     Add,
     /// Import a Markdown journal of YYYY/MM/DD.md files; each `## ` section becomes an entry.
     ImportMarkdown { dir: PathBuf },
+    /// Merge every journal file, from all machines, into one new file and delete the merged files.
+    Merge,
     /// Configure the machine and git textconv, optionally install agent hooks and skills.
     Setup {
         #[arg(long, conflicts_with = "no_machine")]
@@ -56,21 +58,17 @@ struct HookAgent {
     name: &'static str,
     label: &'static str,
     skill: &'static str,
-    warning_exit: i32,
 }
 
-// Claude Code shows a SessionEnd hook's stderr to the user only on exit code 2.
 const CLAUDE: HookAgent = HookAgent {
     name: "claude",
     label: "Claude Code",
     skill: "/journal",
-    warning_exit: 2,
 };
 const CODEX: HookAgent = HookAgent {
     name: "codex",
     label: "Codex",
     skill: "$journal",
-    warning_exit: 0,
 };
 
 pub fn run(args: Vec<OsString>) -> Result<()> {
@@ -79,6 +77,7 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
     match cli.command {
         Command::Add => add(&root),
         Command::ImportMarkdown { dir } => import::run(&root, &dir),
+        Command::Merge => merge::run(&root),
         Command::Setup {
             machine,
             no_machine,
@@ -129,13 +128,11 @@ fn session_hook(root: &Path, agent: &HookAgent) -> Result<()> {
         }
         Some("SessionEnd") => {
             let machine = machine::name(root)?;
+            // Exit 0: Claude Code reports any other code as a failed hook, and a questions-only session is no failure.
             if !store::session_recorded(root, &machine, session, agent.name)? {
                 eprintln!(
                     "no journal entry for this {label} session on this machine; expected for questions-only sessions"
                 );
-                if agent.warning_exit != 0 {
-                    std::process::exit(agent.warning_exit);
-                }
             }
         }
         _ => bail!("unsupported {label} hook_event_name"),
